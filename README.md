@@ -80,8 +80,8 @@ Click **PIANO**, **GUITAR**, **OCTAPAD** or **AIR DRUMS** in the startup window.
 
 ### Air Drums (D)
 
-1. Face the webcam. Start with your index fingertips visible above the pad lines.
-2. Swing down through a line to play and lift at least 5% of the frame height above it to reset. Faster strokes play louder. Either hand can play any pad.
+1. Face the webcam. Show open palms, keeping wrists and fingers in view. The coloured dots track palm centres. Press **F** to toggle between palm and index fingertip tracking.
+2. Move your dot above the dashed line over a pad until **READY** appears. Swing down through its solid line, then lift above the dashes to reset. A flashing pad means the hit registered. If no dots appear, check lighting and move back. Faster strokes play louder. Either hand can play any pad.
 3. Press **S** for sticks. Wrap one tip in bright red tape and the other in saturated blue tape. Keep both patches visible against a neutral background. The dots show what the camera sees. Avoid similar colours on clothes or in the room. Press **H** for hands.
 4. Drag a pad vertically to adjust its height. **R** restores the layout. Changes last for the session. **Space** plays kick. **Q** or **Esc** exits.
 

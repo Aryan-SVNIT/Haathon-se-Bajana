@@ -11,16 +11,16 @@ from .model import ensure_model
 class HandTrackingEngine:
     """Persistent MediaPipe hand tracker for one or two hands."""
 
-    def __init__(self, max_hands: int = 1) -> None:
+    def __init__(self, max_hands: int = 1, *, confidence: float = 0.5) -> None:
         ensure_model()
         base_options = mp.tasks.BaseOptions(model_asset_path=str(MODEL_PATH))
         options = mp.tasks.vision.HandLandmarkerOptions(
             base_options=base_options,
             running_mode=mp.tasks.vision.RunningMode.VIDEO,
             num_hands=max_hands,
-            min_hand_detection_confidence=0.5,
-            min_hand_presence_confidence=0.5,
-            min_tracking_confidence=0.5,
+            min_hand_detection_confidence=confidence,
+            min_hand_presence_confidence=confidence,
+            min_tracking_confidence=confidence,
         )
         self._landmarker = mp.tasks.vision.HandLandmarker.create_from_options(options)
         self.connections = mp.tasks.vision.HandLandmarksConnections.HAND_CONNECTIONS

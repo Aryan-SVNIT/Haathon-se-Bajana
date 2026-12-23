@@ -1,4 +1,6 @@
 """Two-dimensional air drum kit. Positions are fractions of the mirrored image."""
+from collections import deque
+from math import hypot
 from contextlib import ExitStack
 from time import monotonic
 
@@ -60,33 +62,112 @@ def stick_points(frame):
     return points
 
 
-def hand_points(result):
+class HandStrokes:
+    """Match by location across label flips, and measure speed over a short swing."""
+    lift = .035
+    max_gap = .135
+
+    def __init__(self):
+        self.history = {}
+        self.ready = {}
+
+    def reset(self):
+        self.history.clear()
+        self.ready.clear()
+
+    def _assign(self, detections):
+        # At most two hands. Choose the lower-cost of the two possible mappings.
+        def cost(mapping):
+            total = 0
+            for key, (x, y) in mapping.items():
+                if key not in self.history:
+                    total += .36
+                else:
+                    px, py, _ = self.history[key][-1]
+                    total += hypot(x - px, y - py)
+            return total
+
+        flipped = {1 - key: point for key, point in detections.items()}
+        return min((detections, flipped), key=cost)
+
+    def update(self, detections, now, levels):
+        for key, samples in list(self.history.items()):
+            if not 0 < now - samples[-1][2] <= self.max_gap:
+                del self.history[key]
+        points = self._assign(detections)
+        self.ready.clear()
+        hits = []
+        for key, (x, y) in points.items():
+            samples = self.history.setdefault(key, deque(maxlen=24))
+            if samples:
+                px, py, last = samples[-1]
+                if abs(x - px) > .20 or abs(y - py) > .38:
+                    samples.clear()
+            while samples and now - samples[0][2] > .20:
+                samples.popleft()
+            if samples:
+                px, py, last = samples[-1]
+                for i, line in enumerate(levels):
+                    if not py < line <= y:
+                        continue
+                    at = px + (x - px) * (line - py) / (y - py)
+                    if abs(at - (i + .5) / len(levels)) > .094:
+                        continue
+                    # Use an earlier high point even if the player slowed at impact.
+                    speed = max(((y - sy) / (now - t) for _, sy, t in samples
+                                 if sy <= line - self.lift), default=0)
+                    if speed >= .24:
+                        hits.append((i, min(1., .30 + speed / 3)))
+                        samples.clear()
+                    break
+            samples.append((x, y, now))
+            i = int(x * len(levels))
+            if 0 <= i < len(levels) and abs(x - (i + .5) / len(levels)) <= .094:
+                if y < levels[i] and any(sy <= levels[i] - self.lift for _, sy, _ in samples):
+                    self.ready[key] = i
+        return points, hits
+
+
+def hand_points(result, fingertip=False):
     points = {}
     for landmarks, labels in zip(result.hand_landmarks, result.handedness):
-        tip = landmarks[8]
+        # A curled finger moves its tip even when the palm is still.
+        anchors = [landmarks[i] for i in ((8,) if fingertip else (0, 5, 9, 13, 17))]
         key = labels[0].index
         if key in points:
             key = 1 - key
-        points[key] = tip.x, tip.y
+        points[key] = (sum(p.x for p in anchors) / len(anchors),
+                       sum(p.y for p in anchors) / len(anchors))
     return points
 
 
-def draw(frame, points, sticks, levels, flashes, now):
+def draw(frame, points, sticks, levels, flashes, now, ready=(), fingertip=False):
     h, w = frame.shape[:2]
     font = cv2.FONT_HERSHEY_SIMPLEX
     dark = (33, 23, 20)
     white = (246, 248, 252)
     cv2.rectangle(frame, (0, 0), (w, 52), dark, -1)
-    mode = "STICKS   /   Red + blue tips" if sticks else "HANDS   /   Index fingertips"
+    mode = "STICKS   /   Red + blue tips" if sticks else ("HANDS / Fingertips" if fingertip else "HANDS / Palms")
     cv2.putText(frame, mode, (14, 21), font, .54, white, 1, cv2.LINE_AA)
     cv2.putText(frame, f"{len(points)}/2 tracked", (w - 118, 21), font, .45, white, 1)
-    cv2.putText(frame, "Strike down across a line, then lift. Drag a pad up or down.",
+    help_text = "Strike down across a line, then lift. Drag a pad up or down."
+    if not sticks:
+        help_text = ("Lift dot above dashes, then swing through solid line. F: palm/tip"
+                     if points else "Show your palms to the camera. Keep wrists and fingers in view.")
+    cv2.putText(frame, help_text,
                 (14, 42), font, .43, (205, 210, 215), 1, cv2.LINE_AA)
     for i, name in enumerate(LABELS):
         x, y = int(w * (i + .5) / len(KIT)), int(h * levels[i])
         r = int(.094 * w)
         accent = (100, 213, 255) if i in (0, 4) else (193, 239, 92)
         lit = now < flashes[i]
+        if not sticks:
+            guide = round((levels[i] - HandStrokes.lift) * h)
+            for start in range(x-r, x+r, 12):
+                cv2.line(frame, (start, guide), (min(start+6, x+r), guide), white, 2)
+            if i in ready:
+                cv2.rectangle(frame, (x-31, guide-22), (x+31, guide-3), dark, -1)
+                cv2.putText(frame, "READY", (x-24, guide-8), font, .45, accent, 1, cv2.LINE_AA)
         cv2.ellipse(frame, (x, y+17), (r, 20), 0, 0, 360, accent if lit else dark, -1)
         cv2.line(frame, (x-r, y), (x+r, y), white if lit else accent, 4)
         width = cv2.getTextSize(name, font, .46, 1)[0][0]
@@ -108,6 +189,8 @@ def run_drums():
     levels = list(HEIGHTS)
     flashes = [0.] * len(KIT)
     strokes = Strokes()
+    hands = HandStrokes()
+    fingertip = False
     sticks = False
     dragging = None
 
@@ -120,11 +203,12 @@ def run_drums():
         if dragging is not None:
             levels[dragging] = min(.81, max(.25, (y-16)/h))
             strokes.history.clear()
+            hands.reset()
         if event == cv2.EVENT_LBUTTONUP:
             dragging = None
 
     with ExitStack() as stack:
-        tracker = stack.enter_context(HandTrackingEngine(max_hands=2))
+        tracker = stack.enter_context(HandTrackingEngine(max_hands=2, confidence=.40))
         camera = open_camera()
         stack.callback(camera.release)
         cv2.namedWindow(WINDOW)
@@ -140,23 +224,32 @@ def run_drums():
             h, w = frame.shape[:2]
             if sticks:
                 points = stick_points(frame)
+                hits = strokes.update(points if dragging is None else {}, now, levels)
             else:
-                points = hand_points(tracker.detect(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)))
-            for i, volume in strokes.update(points if dragging is None else {}, now, levels):
+                result = tracker.detect(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+                points = hand_points(result, fingertip)
+                hits = []
+                if dragging is None:
+                    points, hits = hands.update(points, now, levels)
+            for i, volume in hits:
                 channel = sounds[i].play()
                 if channel is not None:
                     channel.set_volume(volume)
                 flashes[i] = now + .13
-            draw(frame, points, sticks, levels, flashes, now)
+            draw(frame, points, sticks, levels, flashes, now, hands.ready.values(), fingertip)
             cv2.imshow(WINDOW, frame)
             key = cv2.waitKey(1) & 255
             if key in (27, ord("q"), ord("Q")) or cv2.getWindowProperty(WINDOW, cv2.WND_PROP_VISIBLE) < 1:
                 return
             if key == 32:
                 kick.play()
-            elif chr(key).lower() in ("h", "s", "r"):
+            elif chr(key).lower() in ("h", "s", "r", "f"):
                 strokes.history.clear()
-                if chr(key).lower() == "r":
+                hands.reset()
+                if chr(key).lower() == "f":
+                    sticks = False
+                    fingertip = not fingertip
+                elif chr(key).lower() == "r":
                     levels[:] = HEIGHTS
                 else:
                     sticks = chr(key).lower() == "s"
