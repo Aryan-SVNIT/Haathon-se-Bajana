@@ -1,6 +1,6 @@
-# Air Instruments — Hand-Gesture Piano & Guitar
+# Air Instruments — Piano, Guitar, Octapad & Air Drums
 
-A Windows-friendly Python project that uses a webcam to track hand gestures and play virtual instrument notes. At launch, choose **PIANO** or **GUITAR**. The selected instrument alone starts.
+A Windows-friendly Python project that uses a webcam to track hand gestures and play virtual instrument notes. At launch, choose **PIANO**, **GUITAR**, **OCTAPAD** or **AIR DRUMS**. The selected instrument alone starts.
 
 ## Features
 
@@ -28,8 +28,9 @@ Air_Instruments_Project/
 │       ├── audio.py               # Sound synthesis and audio setup
 │       ├── config.py              # Notes, finger IDs, and paths
 │       ├── diagnostics.py         # Optional tracking-only test mode
+│       ├── drums.py               # Air drum tracking, strikes and overlay
 │       ├── gestures.py            # Raised-finger and thumb logic
-│       ├── menu.py                # Piano/Guitar selection GUI
+│       ├── menu.py                # Instrument selection GUI
 │       ├── model.py               # First-run model download
 │       ├── rendering.py           # Webcam overlays and virtual instruments
 │       ├── tracking.py            # Shared MediaPipe and webcam interface
@@ -75,7 +76,16 @@ If `py -3.11` is unavailable, use `py -0p` to list installed Python versions and
 python run.py
 ```
 
-Click **PIANO** or **GUITAR** in the startup window. Keyboard shortcuts in the chooser: `P` selects Piano, `G` selects Guitar, and `Q` or `Esc` closes it. After the webcam opens, press `Q` to exit.
+Click **PIANO**, **GUITAR**, **OCTAPAD** or **AIR DRUMS** in the startup window. Keyboard shortcuts in the chooser: `P` selects Piano, `G` selects Guitar, `O` selects Octapad, `D` selects Air Drums, and `Q` or `Esc` closes it. After the webcam opens, press `Q` to exit.
+
+### Air Drums (D)
+
+1. Face the webcam. Start with your index fingertips visible above the pad lines.
+2. Swing down through a line to play and lift at least 5% of the frame height above it to reset. Faster strokes play louder. Either hand can play any pad.
+3. Press **S** for sticks. Wrap one tip in bright red tape and the other in saturated blue tape. Keep both patches visible against a neutral background. The dots show what the camera sees. Avoid similar colours on clothes or in the room. Press **H** for hands.
+4. Drag a pad vertically to adjust its height. **R** restores the layout. Changes last for the session. **Space** plays kick. **Q** or **Esc** exits.
+
+This uses the mirrored webcam image in 2D. There is no depth or foot tracking. The hand model loads at startup even if you switch to sticks.
 
 ### Piano controls
 

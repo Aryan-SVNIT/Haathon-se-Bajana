@@ -3,11 +3,11 @@ import pygame
 
 
 def choose_instrument() -> str | None:
-    """Return ``'piano'``, ``'guitar'``, ``'octapad'`` or ``None`` if the user closes the menu."""
+    """Return ``'piano'``, ``'guitar'``, ``'octapad'``, ``'drums'`` or ``None`` if the user closes the menu."""
     pygame.display.init()
     pygame.font.init()
     pygame.display.set_caption("Air Instruments | Choose an instrument")
-    screen = pygame.display.set_mode((860, 440))
+    screen = pygame.display.set_mode((860, 484))
     clock = pygame.time.Clock()
     title_font = pygame.font.Font(None, 52)
     subtitle_font = pygame.font.Font(None, 27)
@@ -17,6 +17,7 @@ def choose_instrument() -> str | None:
     piano_rect = pygame.Rect(45, 175, 240, 150)
     guitar_rect = pygame.Rect(310, 175, 240, 150)
     octapad_rect = pygame.Rect(575, 175, 240, 150)
+    drums_rect = pygame.Rect(45, 345, 770, 68)
     background = (21, 27, 42)
 
     try:
@@ -32,9 +33,13 @@ def choose_instrument() -> str | None:
                         return "piano"
                     if event.key == pygame.K_g:
                         return "guitar"
+                    if event.key == pygame.K_d:
+                        return "drums"
                     if event.key == pygame.K_o:
                         return "octapad"
                 if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                    if drums_rect.collidepoint(event.pos):
+                        return "drums"
                     if piano_rect.collidepoint(event.pos):
                         return "piano"
                     if guitar_rect.collidepoint(event.pos):
@@ -44,7 +49,7 @@ def choose_instrument() -> str | None:
 
             screen.fill(background)
             title = title_font.render("Choose your instrument", True, (245, 247, 255))
-            subtitle = subtitle_font.render("Click a card below, or press P / G / O", True, (180, 192, 211))
+            subtitle = subtitle_font.render("Click a card below, or press P / G / O / D", True, (180, 192, 211))
             screen.blit(title, title.get_rect(center=(430, 68)))
             screen.blit(subtitle, subtitle.get_rect(center=(430, 116)))
 
@@ -82,8 +87,16 @@ def choose_instrument() -> str | None:
             screen.blit(small_font.render("8 Electronic Drum Pads", True, (245, 230, 255)),
                         small_font.render("8 Electronic Drum Pads", True, (245, 230, 255)).get_rect(center=(octapad_rect.centerx, 272)))
 
-            footer = small_font.render("Bend a finger to play | Q / Esc to close", True, (180, 192, 211))
-            screen.blit(footer, footer.get_rect(center=(430, 385)))
+            fill = (182, 82, 46) if drums_rect.collidepoint(mouse_pos) else (142, 60, 35)
+            pygame.draw.rect(screen, fill, drums_rect, border_radius=18)
+            pygame.draw.rect(screen, (255, 214, 182), drums_rect, width=2, border_radius=18)
+            drums = button_font.render("AIR DRUMS", True, (255, 255, 255))
+            screen.blit(drums, drums.get_rect(center=(165, 379)))
+            hint = subtitle_font.render("Strike with your hands or red and blue sticks", True, (255, 240, 226))
+            screen.blit(hint, hint.get_rect(center=(555, 379)))
+
+            footer = small_font.render("Q / Esc to close", True, (180, 192, 211))
+            screen.blit(footer, footer.get_rect(center=(430, 449)))
             pygame.display.flip()
             clock.tick(60)
     finally:
