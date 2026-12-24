@@ -90,7 +90,7 @@ function renderInstrumentPanel() {
         </div>
       </div>`).join('');
   } else if (guitarMode) {
-    instrumentHint.textContent = 'Guitar: Thumb UP = Major mode · Thumb DOWN = Minor mode. Bend Index, Middle, Ring, or Pinky to play.';
+    instrumentHint.textContent = 'Guitar: Thumb UP = Major mode · Thumb DOWN = Minor mode. Bend & hold Index, Middle, Ring, or Pinky to sustain note timing.';
     const notes = NOTES.guitar.major;
     noteKeys.innerHTML = `
       <div class="note-group" style="grid-column: 1/-1;">
@@ -332,6 +332,122 @@ function playPercussionSynth(kind) {
   }
 }
 
+const activeGuitarVoices = new Map();
+
+function startGuitarVoice(source, guitarMode, fingerIndex, noteIndex) {
+  const note = NOTES.guitar?.[guitarMode]?.[noteIndex];
+  if (!note) return;
+  if (!audioContext || audioContext.state !== 'running' || !masterGain) return;
+
+  const voiceKey = `${source}|${fingerIndex}`;
+  if (activeGuitarVoices.has(voiceKey)) {
+    stopGuitarVoice(source, fingerIndex);
+  }
+
+  const now = audioContext.currentTime;
+  const output = audioContext.createGain();
+  output.gain.setValueAtTime(0.0001, now);
+  // Sharp acoustic pluck attack (4 ms)
+  output.gain.linearRampToValueAtTime(0.28, now + 0.004);
+  // Decay into warm acoustic sustain body
+  output.gain.exponentialRampToValueAtTime(0.19, now + 0.22);
+  // Extended slow sustain decay (up to 8.5 seconds while held down)
+  output.gain.exponentialRampToValueAtTime(0.05, now + 8.5);
+  output.connect(masterGain);
+
+  const rootFreq = note.frequency;
+  const thirdFreq = note.third || (rootFreq * 1.25);
+  const dtStrum = 0.0025;
+  const maxSustain = 9.0;
+
+  const rootPartials = [
+    { mult: 1.0, gain: 0.52, type: 'triangle', offset: 0 },
+    { mult: 2.0, gain: 0.22, type: 'sine', offset: 0 },
+    { mult: 3.0, gain: 0.09, type: 'sine', offset: 0 },
+    { mult: 4.0, gain: 0.03, type: 'sine', offset: 0 },
+  ];
+  const thirdPartials = [
+    { mult: 1.0, gain: 0.45, type: 'triangle', offset: dtStrum },
+    { mult: 2.0, gain: 0.18, type: 'sine', offset: dtStrum },
+    { mult: 3.0, gain: 0.07, type: 'sine', offset: dtStrum },
+    { mult: 4.0, gain: 0.02, type: 'sine', offset: dtStrum },
+  ];
+
+  const oscillators = [];
+  for (const p of [...rootPartials, ...thirdPartials]) {
+    const osc = audioContext.createOscillator();
+    const pGain = audioContext.createGain();
+    const tStart = now + p.offset;
+    osc.type = p.type;
+    osc.frequency.setValueAtTime((p.offset === 0 ? rootFreq : thirdFreq) * p.mult, tStart);
+    pGain.gain.setValueAtTime(0.0001, now);
+    pGain.gain.setValueAtTime(p.gain, tStart);
+    if (p.mult > 1) {
+      pGain.gain.exponentialRampToValueAtTime(p.gain * 0.35, tStart + 2.5);
+    }
+    osc.connect(pGain);
+    pGain.connect(output);
+    osc.start(tStart);
+    osc.stop(tStart + maxSustain);
+    oscillators.push(osc);
+  }
+
+  // Visual feedback: activate guitar note key
+  const noteId = `guitar:${noteIndex}`;
+  const key = noteKeys.querySelector(`[data-note-id="${noteId}"]`);
+  if (key) {
+    if (key._flashTimer) clearTimeout(key._flashTimer);
+    key.classList.add('active');
+  }
+
+  activeGuitarVoices.set(voiceKey, {
+    output,
+    oscillators,
+    tStart: now,
+    perfStartTime: performance.now(),
+    noteIndex,
+    guitarMode,
+  });
+}
+
+function stopGuitarVoice(source, fingerIndex) {
+  const voiceKey = `${source}|${fingerIndex}`;
+  const voice = activeGuitarVoices.get(voiceKey);
+  if (!voice) return;
+  activeGuitarVoices.delete(voiceKey);
+
+  const noteId = `guitar:${voice.noteIndex}`;
+  const key = noteKeys.querySelector(`[data-note-id="${noteId}"]`);
+  if (key) {
+    if (key._flashTimer) clearTimeout(key._flashTimer);
+    key._flashTimer = setTimeout(() => key.classList.remove('active'), 250);
+  }
+
+  if (!audioContext || audioContext.state !== 'running') return;
+  const now = audioContext.currentTime;
+  const heldSeconds = (performance.now() - voice.perfStartTime) / 1000;
+
+  // Match note release timing with hand hold duration:
+  // Short pluck (<0.25s) gets a natural string ring (~0.75s).
+  // Prolonged hold gets a smooth damping release (~0.45s).
+  const releaseDuration = heldSeconds < 0.25 ? 0.75 : 0.45;
+
+  try {
+    voice.output.gain.cancelScheduledValues(now);
+    const curGain = Math.max(voice.output.gain.value, 0.0001);
+    voice.output.gain.setValueAtTime(curGain, now);
+    voice.output.gain.exponentialRampToValueAtTime(0.0001, now + releaseDuration);
+    setTimeout(() => {
+      voice.oscillators.forEach(osc => {
+        try { osc.stop(); osc.disconnect(); } catch (e) {}
+      });
+      try { voice.output.disconnect(); } catch (e) {}
+    }, (releaseDuration + 0.08) * 1000);
+  } catch (e) {
+    console.warn('Error releasing guitar voice:', e);
+  }
+}
+
 function playSynthNote(instrument, slotOrMode, noteIndex) {
   const note = NOTES[instrument]?.[slotOrMode]?.[noteIndex];
   if (!note) return;
@@ -345,7 +461,7 @@ function playSynthNote(instrument, slotOrMode, noteIndex) {
 
   const now = audioContext.currentTime;
   const isPiano = instrument === 'piano';
-  const duration = isPiano ? 2.30 : 2.10;
+  const duration = isPiano ? 2.30 : 6.50;
   const output = audioContext.createGain();
 
   output.gain.setValueAtTime(0.0001, now);
@@ -355,7 +471,7 @@ function playSynthNote(instrument, slotOrMode, noteIndex) {
     output.gain.exponentialRampToValueAtTime(0.0001, now + duration);
   } else {
     output.gain.linearRampToValueAtTime(0.26, now + 0.004);
-    output.gain.exponentialRampToValueAtTime(0.10, now + 0.25);
+    output.gain.exponentialRampToValueAtTime(0.18, now + 0.25);
     output.gain.exponentialRampToValueAtTime(0.0001, now + duration);
   }
   output.connect(masterGain);
@@ -384,20 +500,22 @@ function playSynthNote(instrument, slotOrMode, noteIndex) {
       }
     });
   } else {
-    // Guitar: Synthesize root string + defining 3rd string
+    // Guitar: Synthesize root string + defining 3rd string with extended sustain
     const rootFreq = note.frequency;
     const thirdFreq = note.third || (rootFreq * 1.25);
     const dtStrum = 0.0025;
 
     const rootPartials = [
-      { mult: 1.0, gain: 0.50, type: 'triangle', offset: 0, decay: duration },
-      { mult: 2.0, gain: 0.20, type: 'sine', offset: 0, decay: duration * 0.8 },
-      { mult: 3.0, gain: 0.08, type: 'sine', offset: 0, decay: duration * 0.5 },
+      { mult: 1.0, gain: 0.52, type: 'triangle', offset: 0, decay: duration },
+      { mult: 2.0, gain: 0.22, type: 'sine', offset: 0, decay: duration * 0.8 },
+      { mult: 3.0, gain: 0.09, type: 'sine', offset: 0, decay: duration * 0.5 },
+      { mult: 4.0, gain: 0.03, type: 'sine', offset: 0, decay: duration * 0.3 },
     ];
     const thirdPartials = [
-      { mult: 1.0, gain: 0.44, type: 'triangle', offset: dtStrum, decay: duration },
-      { mult: 2.0, gain: 0.17, type: 'sine', offset: dtStrum, decay: duration * 0.75 },
-      { mult: 3.0, gain: 0.06, type: 'sine', offset: dtStrum, decay: duration * 0.45 },
+      { mult: 1.0, gain: 0.45, type: 'triangle', offset: dtStrum, decay: duration },
+      { mult: 2.0, gain: 0.18, type: 'sine', offset: dtStrum, decay: duration * 0.75 },
+      { mult: 3.0, gain: 0.07, type: 'sine', offset: dtStrum, decay: duration * 0.45 },
+      { mult: 4.0, gain: 0.02, type: 'sine', offset: dtStrum, decay: duration * 0.25 },
     ];
 
     for (const p of [...rootPartials, ...thirdPartials]) {
@@ -424,6 +542,13 @@ function clearGestureSource(source) {
   previousInstrumentBySource.delete(source);
   for (const key of [...lastNoteAt.keys()]) {
     if (key.startsWith(`${source}|`)) lastNoteAt.delete(key);
+  }
+  for (const key of [...activeGuitarVoices.keys()]) {
+    if (key.startsWith(`${source}|`)) {
+      const parts = key.split('|');
+      const fingerIdx = parseInt(parts[2], 10);
+      stopGuitarVoice(source, fingerIdx);
+    }
   }
 }
 
@@ -467,14 +592,20 @@ function processGestureAudio(source, hands, slots, instrument) {
         const isUp = Boolean(fingerStates[fingerIndex]);
         const stateKey = `${source}|guitar|${fingerIndex}`;
         const oldState = previousGestureStates.get(stateKey);
+
         if (oldState === true && isUp === false) {
+          // Hand / finger went DOWN -> play and sustain note
           const lastAt = lastNoteAt.get(stateKey) || 0;
           const now = performance.now();
-          if (now - lastAt > 140) {
-            playSynthNote('guitar', guitarMode, noteIndex);
+          if (now - lastAt > 110) {
+            startGuitarVoice(source, guitarMode, fingerIndex, noteIndex);
             lastNoteAt.set(stateKey, now);
           }
+        } else if (oldState === false && isUp === true) {
+          // Hand / finger went UP -> release note matching hold time
+          stopGuitarVoice(source, fingerIndex);
         }
+
         previousGestureStates.set(stateKey, isUp);
       }
     } else {

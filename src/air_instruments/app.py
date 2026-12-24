@@ -1,5 +1,6 @@
 """Main application loop that connects the menu, tracker, gestures, audio, and UI."""
 import cv2
+# pyrefly: ignore[missing-import]
 import pygame
 
 from .audio import create_note_sounds, initialize_audio
@@ -53,6 +54,7 @@ def _run_selected_instrument(instrument) -> None:
     note_sounds = create_note_sounds(instrument.notes_by_slot, instrument.sound_kind)
     thumb_trackers = {slot: ThumbStateTracker() for slot in instrument.hand_slots}
     previous_raised = {slot: None for slot in instrument.hand_slots}
+    active_guitar_channels = {}
     window_title = f"Air {instrument.display_name} | Hand Gesture Instrument"
 
     camera = None
@@ -95,8 +97,22 @@ def _run_selected_instrument(instrument) -> None:
                             sound_group = "guitar_major" if thumb_is_up else "guitar_minor"
                             for finger_index in range(1, 5):
                                 note_index = finger_index - 1
+                                # Finger bent (DOWN) -> start guitar note and sustain
                                 if old_state[finger_index] and not raised[finger_index]:
-                                    note_sounds[sound_group][note_index].play()
+                                    prev_chan, _ = active_guitar_channels.get(finger_index, (None, 0.0))
+                                    if prev_chan is not None and prev_chan.get_busy():
+                                        prev_chan.stop()
+                                    chan = note_sounds[sound_group][note_index].play()
+                                    active_guitar_channels[finger_index] = (chan, cv2.getTickCount())
+                                # Finger straightened (UP) -> release guitar note matching time held down
+                                elif not old_state[finger_index] and raised[finger_index]:
+                                    entry = active_guitar_channels.pop(finger_index, None)
+                                    if entry:
+                                        chan, start_tick = entry
+                                        if chan is not None and chan.get_busy():
+                                            held_sec = (cv2.getTickCount() - start_tick) / cv2.getTickFrequency()
+                                            fade_ms = 750 if held_sec < 0.25 else 450
+                                            chan.fadeout(fade_ms)
                         elif instrument.key == "octapad":
                             is_single_hand = len(hands_to_process) == 1
                             thumb_is_up = bool(raised[0])
@@ -131,11 +147,16 @@ def _run_selected_instrument(instrument) -> None:
                         hand_label = f"GUITAR [{mode_str}]: {sum(raised[1:])}/4 strings | {thumb_trackers[slot].debug_label}"
                     draw_hand_landmarks(frame, points, raised, tracker.connections, hand_label)
 
-                # If a hand disappears, reset its edge-detection state.
+                # If a hand disappears, reset its edge-detection state and damp active strings.
                 for slot in instrument.hand_slots:
                     if slot not in seen_slots:
                         previous_raised[slot] = None
                         thumb_trackers[slot] = ThumbStateTracker()
+                        if instrument.key == "guitar":
+                            for chan, _ in active_guitar_channels.values():
+                                if chan is not None and chan.get_busy():
+                                    chan.fadeout(350)
+                            active_guitar_channels.clear()
 
                 if instrument.key == "guitar":
                     thumb_up = True if raised_by_slot.get("guitar") is None else bool(raised_by_slot["guitar"][0])
@@ -156,13 +177,23 @@ def _run_selected_instrument(instrument) -> None:
                 cv2.putText(frame, instrument.instruction_text(),
                             (15, 58), cv2.FONT_HERSHEY_SIMPLEX, 0.47,
                             (255, 255, 255), 1, cv2.LINE_AA)
-                cv2.putText(frame, "Bend finger = play | Straighten = ready again | Q = quit",
+                footer_text = (
+                    "Hold finger down = sustain note | Straighten = release note | Q = quit"
+                    if instrument.key == "guitar"
+                    else "Bend finger = play | Straighten = ready again | Q = quit"
+                )
+                cv2.putText(frame, footer_text,
                             (15, height - 12), cv2.FONT_HERSHEY_SIMPLEX, 0.48,
                             (255, 255, 255), 1, cv2.LINE_AA)
                 cv2.imshow(window_title, frame)
                 if cv2.waitKey(1) & 0xFF in (ord("q"), ord("Q")):
                     break
     finally:
+        if instrument.key == "guitar":
+            for chan, _ in active_guitar_channels.values():
+                if chan is not None and chan.get_busy():
+                    chan.stop()
+            active_guitar_channels.clear()
         if camera is not None:
             camera.release()
         cv2.destroyAllWindows()

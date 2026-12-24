@@ -22,7 +22,7 @@ def make_tone(frequency: float, instrument: str, duration: float | None = None) 
     Guitar features acoustic pluck transient with prolonged fundamental sustain.
     """
     if duration is None:
-        duration = 2.40 if instrument == "piano" else 2.10
+        duration = 2.40 if instrument == "piano" else 6.50
 
     sample_count = int(SAMPLE_RATE * duration)
     t = np.linspace(0, duration, sample_count, endpoint=False, dtype=np.float32)
@@ -44,11 +44,11 @@ def make_tone(frequency: float, instrument: str, duration: float | None = None) 
     elif instrument == "guitar":
         # Sharp string pluck attack (3 ms)
         attack = 1.0 - np.exp(-t / 0.003)
-        # Higher harmonics decay quickly; warm fundamental and 2nd harmonic linger
-        h1 = 0.58 * np.sin(2 * np.pi * frequency * t) * np.exp(-1.1 * t)
-        h2 = 0.26 * np.sin(2 * np.pi * (2 * frequency) * t) * np.exp(-2.0 * t)
-        h3 = 0.11 * np.sin(2 * np.pi * (3 * frequency) * t) * np.exp(-3.6 * t)
-        h4 = 0.05 * np.sin(2 * np.pi * (4 * frequency) * t) * np.exp(-5.2 * t)
+        # Higher harmonics decay quickly; warm fundamental and 2nd harmonic linger with prolonged sustain
+        h1 = 0.58 * np.sin(2 * np.pi * frequency * t) * np.exp(-0.35 * t)
+        h2 = 0.26 * np.sin(2 * np.pi * (2 * frequency) * t) * np.exp(-0.75 * t)
+        h3 = 0.11 * np.sin(2 * np.pi * (3 * frequency) * t) * np.exp(-1.8 * t)
+        h4 = 0.05 * np.sin(2 * np.pi * (4 * frequency) * t) * np.exp(-3.2 * t)
         signal = attack * (h1 + h2 + h3 + h4)
     else:
         raise ValueError(f"Unsupported sound type: {instrument}")
@@ -64,10 +64,11 @@ def make_tone(frequency: float, instrument: str, duration: float | None = None) 
     return sound
 
 
-def make_guitar_chord(root_freq: float, third_freq: float, duration: float = 2.20) -> pygame.mixer.Sound:
+def make_guitar_chord(root_freq: float, third_freq: float, duration: float = 6.80) -> pygame.mixer.Sound:
     """Synthesize a plucked acoustic guitar chord (root + third).
 
     A tiny 2ms strum offset between root and third replicates a natural guitar pick strum.
+    Extended sustain allows the note to ring out dynamically while a finger/hand is held down.
     """
     sample_count = int(SAMPLE_RATE * duration)
     t = np.linspace(0, duration, sample_count, endpoint=False, dtype=np.float32)
@@ -78,21 +79,23 @@ def make_guitar_chord(root_freq: float, third_freq: float, duration: float = 2.2
     t_third = np.maximum(0.0, t - dt_strum)
     attack_third = np.where(t >= dt_strum, 1.0 - np.exp(-t_third / 0.003), 0.0)
 
-    # Root string harmonics (deep acoustic linger)
-    r1 = 0.50 * np.sin(2 * np.pi * root_freq * t) * np.exp(-1.05 * t)
-    r2 = 0.22 * np.sin(2 * np.pi * (2 * root_freq) * t) * np.exp(-1.9 * t)
-    r3 = 0.08 * np.sin(2 * np.pi * (3 * root_freq) * t) * np.exp(-3.2 * t)
-    root_signal = attack_root * (r1 + r2 + r3)
+    # Root string harmonics (deep acoustic linger with prolonged fundamental sustain)
+    r1 = 0.52 * np.sin(2 * np.pi * root_freq * t) * np.exp(-0.35 * t)
+    r2 = 0.24 * np.sin(2 * np.pi * (2 * root_freq) * t) * np.exp(-0.75 * t)
+    r3 = 0.09 * np.sin(2 * np.pi * (3 * root_freq) * t) * np.exp(-1.6 * t)
+    r4 = 0.03 * np.sin(2 * np.pi * (4 * root_freq) * t) * np.exp(-2.8 * t)
+    root_signal = attack_root * (r1 + r2 + r3 + r4)
 
     # Third string harmonics (characterizes Major vs Minor)
-    th1 = 0.45 * np.sin(2 * np.pi * third_freq * t_third) * np.exp(-1.15 * t_third)
-    th2 = 0.18 * np.sin(2 * np.pi * (2 * third_freq) * t_third) * np.exp(-2.1 * t_third)
-    th3 = 0.06 * np.sin(2 * np.pi * (3 * third_freq) * t_third) * np.exp(-3.5 * t_third)
-    third_signal = attack_third * (th1 + th2 + th3)
+    th1 = 0.46 * np.sin(2 * np.pi * third_freq * t_third) * np.exp(-0.38 * t_third)
+    th2 = 0.20 * np.sin(2 * np.pi * (2 * third_freq) * t_third) * np.exp(-0.85 * t_third)
+    th3 = 0.07 * np.sin(2 * np.pi * (3 * third_freq) * t_third) * np.exp(-1.8 * t_third)
+    th4 = 0.02 * np.sin(2 * np.pi * (4 * third_freq) * t_third) * np.exp(-3.0 * t_third)
+    third_signal = attack_third * (th1 + th2 + th3 + th4)
 
     signal = root_signal + third_signal
 
-    fade_len = int(SAMPLE_RATE * 0.030)
+    fade_len = int(SAMPLE_RATE * 0.040)
     if fade_len > 0 and len(signal) >= fade_len:
         signal[-fade_len:] *= np.linspace(1.0, 0.0, fade_len, dtype=np.float32)
 

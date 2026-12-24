@@ -30,4 +30,4 @@ class Guitar:
 
     @staticmethod
     def instruction_text() -> str:
-        return "Thumb UP = Major notes | Thumb DOWN = Minor notes | Bend Index/Mid/Ring/Pinky to play"
+        return "Thumb UP = Major notes | Thumb DOWN = Minor notes | Hold finger down to sustain note timing"
