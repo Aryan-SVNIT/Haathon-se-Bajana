@@ -206,6 +206,10 @@ def main() -> None:
         if selected is None:
             print("No instrument selected. Exiting.")
             return
+        if selected == "drums":
+            from .drums import run_drums
+            run_drums()
+            return
         if selected == "piano":
             instrument = Piano()
         elif selected == "guitar":
@@ -215,4 +219,3 @@ def main() -> None:
         _run_selected_instrument(instrument)
     finally:
         pygame.quit()
-
